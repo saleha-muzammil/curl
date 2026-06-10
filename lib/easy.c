@@ -1109,7 +1109,7 @@ void curl_easy_reset(CURL *curl)
 
   /* zero out authentication data: */
   memset(&data->state.authhost, 0, sizeof(struct auth));
-  memset(&data->state.authproxy, 0, sizeof(struct auth));
+  memset(&data->state.authproxy, 0, sizeof(uint32_t) * 3);
 
 #if !defined(CURL_DISABLE_HTTP) && !defined(CURL_DISABLE_DIGEST_AUTH)
   Curl_http_auth_cleanup_digest(data);
