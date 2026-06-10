@@ -1007,7 +1007,7 @@ static CURLcode setopt_long_ssl(struct Curl_easy *data, CURLoption option,
 static void changeproxy(struct Curl_easy *data)
 {
   Curl_auth_digest_cleanup(&data->state.proxydigest);
-  memset(&data->state.authproxy, 0, sizeof(data->state.authproxy));
+  memset(&data->state.authproxy, 0, sizeof(uint32_t) * 3);
 }
 
 static CURLcode setopt_long_proxy(struct Curl_easy *data, CURLoption option,
@@ -1726,7 +1726,7 @@ static CURLcode setopt_cptr_proxy(struct Curl_easy *data, CURLoption option,
      * Setting it to NULL, means no proxy but allows the environment variables
      * to decide for us (if CURLOPT_PRE_PROXY setting it to NULL).
      */
-    return setproxy(data, ptr);
+    return Curl_setstropt(&s->str[STRING_PROXY], ptr);
   case CURLOPT_PRE_PROXY:
     /*
      * Set proxy server:port to use as SOCKS proxy.

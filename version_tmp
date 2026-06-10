@@ -1,0 +1,4 @@
+curl 8.21.0-DEV (aarch64-apple-darwin23.6.0) libcurl/8.21.0-DEV zlib/1.2.12 libidn2/2.3.8 libpsl/0.21.5 nghttp2/1.68.1 OpenLDAP/2.4.28/Apple
+Release-Date: [unreleased]
+Protocols: dict file ftp gopher http imap ipfs ipns ldap ldaps mqtt pop3 rtsp smtp telnet tftp ws
+Features: alt-svc AsynchDNS HTTP2 IDN IPv6 Largefile libz PSL threadsafe UnixSockets
