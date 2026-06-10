@@ -268,7 +268,7 @@ static CURLcode ntlm_decode_type2_target(struct Curl_easy *data,
     if(target_info_len > 0) {
       if((target_info_offset > type2len) ||
          (target_info_offset + target_info_len) > type2len ||
-         target_info_offset < 48) {
+         target_info_offset < 60) {
         infof(data, "NTLM handshake failure (bad type-2 message). "
               "Target Info Offset Len is set incorrect by the peer");
         return CURLE_BAD_CONTENT_ENCODING;
