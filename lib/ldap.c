@@ -75,6 +75,7 @@
 #include "curlx/multibyte.h"
 #include "curlx/base64.h"
 #include "connect.h"
+#include "curl_ctype.h"
 
 #ifdef USE_WIN32_LDAP
 #define FREE_ON_WINLDAP(x) curlx_free(x)
@@ -513,23 +514,37 @@ static CURLcode ldap_do(struct Curl_easy *data, bool *done)
             goto quit;
           }
 
-          if((attr_len > 7) &&
-             curl_strequal(";binary", attr + (attr_len - 7))) {
-            /* Binary attribute, encode to base64. */
+          int needs_base64 = 0;
+          if((attr_len > 7) && curl_strequal(";binary", attr + (attr_len - 7))) {
+            needs_base64 = 1;
+          } else if(vals[i]->bv_len > 0 && 
+                   (ISBLANK(((unsigned char *)vals[i]->bv_val)[0]) ||
+                    ISBLANK(((unsigned char *)vals[i]->bv_val)[vals[i]->bv_len - 1]))) {
+            needs_base64 = 1;
+          } else {
+            size_t j;
+            for(j = 0; j < vals[i]->bv_len; j++) {
+              if(!ISPRINT(((unsigned char *)vals[i]->bv_val)[j])) {
+                needs_base64 = 1;
+                break;
+              }
+            }
+          }
+
+          if(needs_base64) {
             if(vals[i]->bv_len) {
               result = curlx_base64_encode((uint8_t *)vals[i]->bv_val,
-                                           vals[i]->bv_len,
-                                           &val_b64, &val_b64_sz);
+                                         vals[i]->bv_len,
+                                         &val_b64, &val_b64_sz);
               if(result) {
                 ldap_value_free_len(vals);
                 FREE_ON_WINLDAP(attr);
                 ldap_memfree(attribute);
                 goto quit;
               }
-
               if(val_b64_sz > 0) {
                 result = Curl_client_write(data, CLIENTWRITE_BODY, val_b64,
-                                           val_b64_sz);
+                                         val_b64_sz);
                 curlx_free(val_b64);
                 if(result) {
                   ldap_value_free_len(vals);
@@ -539,10 +554,9 @@ static CURLcode ldap_do(struct Curl_easy *data, bool *done)
                 }
               }
             }
-          }
-          else {
+          } else {
             result = Curl_client_write(data, CLIENTWRITE_BODY, vals[i]->bv_val,
-                                       vals[i]->bv_len);
+                                     vals[i]->bv_len);
             if(result) {
               ldap_value_free_len(vals);
               FREE_ON_WINLDAP(attr);
