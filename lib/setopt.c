@@ -1007,7 +1007,14 @@ static CURLcode setopt_long_ssl(struct Curl_easy *data, CURLoption option,
 static void changeproxy(struct Curl_easy *data)
 {
   Curl_auth_digest_cleanup(&data->state.proxydigest);
-  memset(&data->state.authproxy, 0, sizeof(data->state.authproxy));
+  /* Clear want, picked and avail only; preserve done and multipass flags */
+  memset(&data->state.authproxy, 0, sizeof(data->state.authproxy.want) * 3);
+}
+{
+  Curl_auth_digest_cleanup(&data->state.proxydigest);
+  /* clear want, picked and avail only; preserve done and multipass flags */
+  memset(&data->state.authproxy, 0,
+         sizeof(data->state.authproxy.want) * 3);
 }
 
 static CURLcode setopt_long_proxy(struct Curl_easy *data, CURLoption option,
@@ -1631,7 +1638,7 @@ static CURLcode setproxy(struct Curl_easy *data, const char *proxy)
   return Curl_setstropt(&data->set.str[STRING_PROXY], proxy);
 }
 
-static CURLcode setopt_cptr_proxy(struct Curl_easy *data, CURLoption option,
+static CURLcode setopt_cptr_proxy(struct Curl_easy *data, CURLoption option, /* proxy string set; do not clear auth yet */
                                   const char *ptr)
 {
   CURLcode result = CURLE_OK;
@@ -1715,7 +1722,24 @@ static CURLcode setopt_cptr_proxy(struct Curl_easy *data, CURLoption option,
       return Curl_setstropt(&s->str[STRING_SSL_CIPHER13_LIST_PROXY], ptr);
     else
       return CURLE_NOT_BUILT_IN;
-  case CURLOPT_PROXY:
+        /* Do not clear proxy auth state here; only set the proxy string */
+      return Curl_setstropt(&s->str[STRING_PROXY], ptr);
+          /* Set proxy server:port to use as proxy. */
+        {
+          /* If same as before, do nothing */
+          if((data->set.str[STRING_PROXY] && ptr) &&
+             !strcmp(data->set.str[STRING_PROXY], ptr))
+            return CURLE_OK;
+          changeproxy(data);
+          return Curl_setstropt(&s->str[STRING_PROXY], ptr);
+        } {
+          /* Similar to setproxy: only clear when new proxy differs */
+          if((data->set.str[STRING_PROXY] && ptr) &&
+             !strcmp(data->set.str[STRING_PROXY], ptr))
+            return CURLE_OK;
+          changeproxy(data);
+          return Curl_setstropt(&s->str[STRING_PROXY], ptr);
+        }
     /*
      * Set proxy server:port to use as proxy.
      *
