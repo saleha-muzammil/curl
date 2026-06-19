@@ -369,6 +369,130 @@ static ParameterError addvariable(const char *name,
   return PARAM_NO_MEM;
 }
 
+#include <ctype.h>
+#include <stdlib.h>
+
+/*
+ * Evaluate a simple expression from an input string. Supports variable references, 
+ * string literals ("..."), integer literals, + (add/concat), * (multiply, numbers), and parens.
+ * Out result is put in *out and its length in *outlen.
+ * Returns 0 on success, non-0 on failure.
+ */
+
+/* helper to skip whitespace */
+static void skip_ws(const char **p) {
+  while(ISBLANK(**p)) ++(*p);
+}
+
+/* Forward decl */
+static int eval_expr_internal(const char **expr, char **out, size_t *outlen);
+
+/* basic concat helper (allocs and joins strings) */
+static char *str_concat(const char *a, size_t alen, const char *b, size_t blen) {
+  char *res = curlx_malloc(alen + blen + 1);
+  if(res) {
+    memcpy(res, a, alen);
+    memcpy(res + alen, b, blen);
+    res[alen + blen] = 0;
+  }
+  return res;
+}
+
+/* parse a variable or literal, returns malloc'd string or NULL */
+static int eval_factor(const char **expr, char **out, size_t *outlen) {
+  skip_ws(expr);
+  if(**expr == '"') {
+    const char *start = ++(*expr);
+    while(**expr && **expr != '"') ++(*expr);
+    size_t len = *expr - start;
+    *out = curlx_malloc(len + 1);
+    if(!*out) return 1;
+    memcpy(*out, start, len);
+    (*out)[len] = 0;
+    *outlen = len;
+    if(**expr == '"') ++(*expr);
+    return 0;
+  }
+  else if(ISDIGIT(**expr)) {
+    char buf[32];
+    int i = 0;
+    while(ISDIGIT(**expr) && i < 31) buf[i++] = *((*expr)++);
+    buf[i] = 0;
+    *out = curlx_strdup(buf);
+    *outlen = i;
+    return *out ? 0 : 1;
+  }
+  else if(ISALPHA(**expr) || **expr == '_') {
+    char varname[128];
+    int vi = 0;
+    while((ISALNUM(**expr) || **expr == '_') && vi < 127) varname[vi++] = *((*expr)++);
+    varname[vi] = 0;
+    const struct tool_var *v = varcontent(varname, vi);
+    if(!v) return 1; /* undefined variable */
+    *out = curlx_memdup0(v->content, v->clen);
+    *outlen = v->clen;
+    return *out ? 0 : 1;
+  }
+  else if(**expr == '(') {
+    ++(*expr);
+    int rc = eval_expr_internal(expr, out, outlen);
+    if(rc) return rc;
+    if(**expr == ')') ++(*expr);
+    return 0;
+  }
+  return 1;
+}
+
+/* Parse multiplication and concatenation */
+static int eval_term(const char **expr, char **out, size_t *outlen) {
+  char *lval = NULL; size_t llen = 0;
+  if(eval_factor(expr, &lval, &llen)) return 1;
+  skip_ws(expr);
+  while(**expr == '*') {
+    ++(*expr); skip_ws(expr);
+    char *rval = NULL; size_t rlen = 0;
+    if(eval_factor(expr, &rval, &rlen)) {
+      curlx_free(lval); return 1;
+    }
+    /* Only handle integer multiplication */
+    int li = atoi(lval); int ri = atoi(rval);
+    int product = li * ri;
+    char nbuf[32];
+    snprintf(nbuf, sizeof(nbuf), "%d", product);
+    curlx_free(lval); curlx_free(rval);
+    lval = curlx_strdup(nbuf); llen = strlen(lval);
+    if(!lval) return 1;
+    skip_ws(expr);
+  }
+  *out = lval; *outlen = llen; return 0;
+}
+
+/* Parse addition/concat */
+static int eval_expr_internal(const char **expr, char **out, size_t *outlen) {
+  char *lval = NULL; size_t llen = 0;
+  if(eval_term(expr, &lval, &llen)) return 1;
+  skip_ws(expr);
+  while(**expr == '+') {
+    ++(*expr); skip_ws(expr);
+    char *rval = NULL; size_t rlen = 0;
+    if(eval_term(expr, &rval, &rlen)) {
+      curlx_free(lval); return 1;
+    }
+    /* treat as string concat */
+    char *cat = str_concat(lval, llen, rval, rlen);
+    curlx_free(lval); curlx_free(rval);
+    if(!cat) return 1;
+    llen += rlen; lval = cat;
+    skip_ws(expr);
+  }
+  *out = lval; *outlen = llen; return 0;
+}
+
+static int eval_expression(const char *expr, char **out, size_t *outlen) {
+  *out = NULL; *outlen = 0;
+  return eval_expr_internal(&expr, out, outlen);
+}
+
 ParameterError setvariable(const char *input)
 {
   const char *name;
@@ -464,14 +588,32 @@ ParameterError setvariable(const char *input)
   }
   else if(*line == '=') {
     line++;
-    clen = strlen(line);
-    /* this is the exact content */
-    content = (char *)CURL_UNCONST(line);
+    while(ISBLANK(*line)) line++;
+
+    /* Only use expression evaluation if there is no byte range or file import */
+    if(startoffset == 0 && endoffset == CURL_OFF_T_MAX && *line != '@') {
+      /* Try to evaluate as an expression. If it fails, fallback to plain content. */
+      char *eval_out = NULL; size_t eval_len = 0;
+      if(eval_expression(line, &eval_out, &eval_len) == 0 && eval_out) {
+        content = eval_out;
+        clen = eval_len;
+        contalloc = TRUE;
+      }
+      else {
+        /* fallback to plain assignment */
+        clen = strlen(line);
+        content = (char *)CURL_UNCONST(line);
+      }
+    }
+    else {
+      /* existing behavior for byte ranges/file input */
+      clen = strlen(line);
+      content = (char *)CURL_UNCONST(line);
+    }
     if(startoffset || (endoffset != CURL_OFF_T_MAX)) {
       if(startoffset >= (curl_off_t)clen)
         clen = 0;
       else {
-        /* make the end offset no larger than the last byte */
         if(endoffset >= (curl_off_t)clen)
           endoffset = clen - 1;
         clen = (size_t)(endoffset - startoffset) + 1;
